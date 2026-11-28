@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
-pragma solidity ^0.8.20;
+pragma solidity ^0.8.29;
 
-import 'reactive-lib/abstract-base/AbstractCallback.sol';
+import { IPayable } from 'reactive-lib/interfaces/IPayable.sol';
+import { AbstractCallback } from 'reactive-lib/base/AbstractCallback.sol';
 
 /// @title HeirloomVault
 /// @notice A dead man's switch for ETH. An owner locks ETH for an heir and picks an inactivity
@@ -13,7 +14,7 @@ import 'reactive-lib/abstract-base/AbstractCallback.sol';
 ///         to the will. The reactive contract relays outside activity with recordActivity(), so
 ///         the vault's own clock stays a safe lower bound: release() re-checks it on-chain.
 /// Holds the heirs' ETH apart from the vault's own balance. The vault's balance pays Reactive's
-/// callback fees through AbstractPayer.pay(); keeping wills here means no fee can ever be
+/// callback fees through AbstractPayer.pay() (the proxy draws on it automatically); keeping wills here means no fee can ever be
 /// taken out of an inheritance.
 contract HeirloomEscrow {
     address public immutable vault;
@@ -65,7 +66,11 @@ contract HeirloomVault is AbstractCallback {
     error WindowTooShort();
     error NothingToRelease();
 
-    constructor(address callbackProxy, uint64 minWindow_) AbstractCallback(callbackProxy) payable {
+    /// @param callbackProxy Reactive's callback proxy on this chain (pays for and delivers callbacks).
+    /// @param reactive     The HeirloomReactive contract on Reactive Network, the only accepted sender.
+    constructor(IPayable callbackProxy, address reactive, uint64 minWindow_)
+        AbstractCallback(callbackProxy, reactive) payable
+    {
         minWindow = minWindow_;
         escrow = new HeirloomEscrow();
     }
@@ -116,13 +121,13 @@ contract HeirloomVault is AbstractCallback {
     }
 
     // ------------------------------------------------------------------ Reactive callbacks
-    // The first argument is overwritten by Reactive with the deployer of the reactive contract
-    // (the RVM id). rvmIdOnly accepts only our own HeirloomReactive; authorizedSenderOnly
-    // accepts only the chain's callback proxy.
+    // The first argument is overwritten by Reactive with the address of the reactive contract
+    // that asked for the callback. onlyCallbackSender accepts only our own HeirloomReactive;
+    // onlyServiceProvider accepts only the chain's callback proxy.
 
     /// Activity seen outside the vault (an ERC-20/721 transfer from the owner).
-    function recordActivity(address rvm, address owner, uint64 seenAt)
-        external authorizedSenderOnly rvmIdOnly(rvm)
+    function recordActivity(address sender, address owner, uint64 seenAt)
+        external onlyServiceProvider onlyCallbackSender(sender)
     {
         Will storage w = wills[owner];
         if (w.stage != Stage.Active && w.stage != Stage.Warned) return;
@@ -136,14 +141,14 @@ contract HeirloomVault is AbstractCallback {
         }
     }
 
-    function warn(address rvm, address owner) external authorizedSenderOnly rvmIdOnly(rvm) {
+    function warn(address sender, address owner) external onlyServiceProvider onlyCallbackSender(sender) {
         Will storage w = wills[owner];
         if (w.stage != Stage.Active) return;
         w.stage = Stage.Warned;
         emit InactivityWarning(owner, w.heir, w.lastSeen + w.window);
     }
 
-    function release(address rvm, address owner) external authorizedSenderOnly rvmIdOnly(rvm) {
+    function release(address sender, address owner) external onlyServiceProvider onlyCallbackSender(sender) {
         Will storage w = wills[owner];
         if (w.stage != Stage.Active && w.stage != Stage.Warned) revert NothingToRelease();
         uint64 dueAt = w.lastSeen + w.window;
@@ -158,6 +163,11 @@ contract HeirloomVault is AbstractCallback {
         w.stage = Stage.Released;
         emit Released(owner, heir, amount);
         _send(payable(heir), amount);
+    }
+
+    /// Lets anyone settle the vault's callback debt from its fee balance (never from the escrow).
+    function coverDebt() external {
+        _coverDebt();
     }
 
     // ------------------------------------------------------------------ views

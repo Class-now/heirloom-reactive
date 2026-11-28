@@ -1,7 +1,7 @@
 node_modules/
+lib/
 out/
 out-js/
 cache/
 .env
 broadcast/
-lib/

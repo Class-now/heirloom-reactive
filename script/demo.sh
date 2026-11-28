@@ -5,19 +5,20 @@
 #   export SEPOLIA_RPC=... LASNA_RPC=https://lasna-rpc.rnk.dev/ OWNER_KEY=0x... HEIR=0x...
 #   ./script/demo.sh
 #
-# Timeline with a 180 s window and Cron10 (~1 min ticks):
-#   t=0     createWill (origin tx)            -> Lasna react tx (tracking + watchOwner)
-#   t≈150   CRON tick past 80%                -> warn callback on Sepolia  (InactivityWarning)
-#   t≈160   owner sends 1 HDT to someone      -> Lasna react tx -> recordActivity callback (Revived)
-#   t≈350   CRON tick past 80% again          -> warn callback
-#   t≈400   CRON tick past 100%               -> release callback (Released, heir paid)
+# Timeline with a 300 s window and Cron100 (a tick every ~100 blocks, about 110 s on Lasna):
+#   t=0     createWill (origin tx)            -> Lasna react tx (tracking, Transfer subscription, CRON on)
+#   t≈330   first CRON tick past 80%          -> warn callback on Sepolia  (InactivityWarning)
+#   t≈340   owner sends 1 HDT to someone      -> Lasna react tx -> recordActivity callback (Revived)
+#   t≈660   CRON tick past 80% again          -> warn callback
+#   t≈770   CRON tick past 100%               -> release callback (Released, heir paid; CRON off)
 set -euo pipefail
 : "${SEPOLIA_RPC:?}" "${LASNA_RPC:?}" "${OWNER_KEY:?}" "${HEIR:?}"
 D=deployments/lasna.json
 VAULT=$(jq -r .origin_and_destination.HeirloomVault $D)
 TOKEN=$(jq -r .origin_and_destination.MockToken $D)
 REACTIVE=$(jq -r .reactive.HeirloomReactive $D)
-WINDOW=${WINDOW:-180}
+WINDOW=${WINDOW:-300}
+WILL_VALUE=${WILL_VALUE:-0.01ether}
 OWNER=$(cast wallet address --private-key "$OWNER_KEY")
 OUT=evidence/run-$(date -u +%Y%m%dT%H%M%SZ).json
 mkdir -p evidence
@@ -25,7 +26,7 @@ send() { cast send --json --rpc-url "$SEPOLIA_RPC" --private-key "$OWNER_KEY" "$
 log() { echo "$(date -u +%FT%TZ) $*" | tee -a "${OUT%.json}.log" >&2; }
 
 log "owner $OWNER heir $HEIR vault $VAULT reactive $REACTIVE"
-T1=$(send "$VAULT" "createWill(address,uint64)" "$HEIR" "$WINDOW" --value 0.01ether); log "createWill $T1"
+T1=$(send "$VAULT" "createWill(address,uint64)" "$HEIR" "$WINDOW" --value "$WILL_VALUE"); log "createWill $T1"
 T2=$(send "$TOKEN" "mint(address,uint256)" "$OWNER" 100ether); log "mint $T2"
 
 wait_event() { # topic label

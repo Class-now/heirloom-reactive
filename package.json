@@ -6,5 +6,5 @@
     "compile": "node test/js/compile.mjs",
     "test": "node test/js/compile.mjs && node test/js/loop.test.mjs"
   },
-  "devDependencies": { "solc": "0.8.28", "ethers": "^6.13.0", "ganache": "^7.9.2" }
+  "devDependencies": { "solc": "0.8.30", "ethers": "^6.13.0", "ganache": "^7.9.2" }
 }
