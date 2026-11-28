@@ -215,6 +215,37 @@ await mine(60); await cron();
 assert.equal(await vaultEvents('Released'), 4);
 ok('every tracked will is scanned and released');
 
+// 11. More wills than one CRON tick checks (SCAN_PER_TICK = 20): the rotating cursor still reaches all of them.
+const many = Array.from({ length: 25 }, () => ethers.Wallet.createRandom().connect(provider));
+for (const w of many) {
+  await (await owner.sendTransaction({ to: w.address, value: ETH('1') })).wait();
+  await (await vault.connect(w).createWill(await heir.getAddress(), 120, { value: ETH('0.01') })).wait();
+}
+await relay();
+assert.equal(await reactive.ownersCount(), 25n);
+const warnedBefore = await vaultEvents('InactivityWarning');
+const releasedBefore = await vaultEvents('Released');
+await mine(100); await cron(); await cron();
+assert.equal(await vaultEvents('InactivityWarning') - warnedBefore, 25);
+await mine(30); await cron(); await cron();
+assert.equal(await vaultEvents('Released') - releasedBefore, 25);
+assert.equal(await reactive.ownersCount(), 0n);
+for (const w of many) assert.equal((await vault.wills(w.address)).stage, 3n);
+ok('25 wills, more than one tick scans: two ticks warn all 25 and two more release all 25');
+
+// 12. Nobody but our reactive contract can keep a will alive or warn it, and even ours cannot push the deadline past now + window.
+await (await vault.connect(owner).createWill(await heir.getAddress(), 600, { value: ETH('1') })).wait();
+await relay();
+const far = BigInt((await provider.getBlock('latest')).timestamp) + 10n ** 9n;
+await assert.rejects(vault.connect(stranger).recordActivity(await stranger.getAddress(), await owner.getAddress(), far));
+await assert.rejects(vault.connect(proxy).recordActivity(await stranger.getAddress(), await owner.getAddress(), far));
+await assert.rejects(vault.connect(stranger).warn(reactiveAddr, await owner.getAddress()));
+await assert.rejects(vault.connect(stranger).ping());
+await (await vault.connect(proxy).recordActivity(reactiveAddr, await owner.getAddress(), far)).wait();
+const now12 = BigInt((await provider.getBlock('latest')).timestamp);
+assert.ok((await vault.releaseAt(await owner.getAddress())) <= now12 + 600n);
+ok('forged revive and warn callbacks are rejected; a future timestamp is capped at the block time');
+
 console.log('trace:', trace.join(' '));
 console.log(`all ${n} passed`);
 process.exit(0);

@@ -1,17 +1,29 @@
 # Heirloom: a dead man's switch that nobody has to run
 
-**Track:** Set It and Forget It · **Chains:** Ethereum Sepolia (origin and destination) + Reactive Lasna · **Built at:** Reactive Omni Buildathon, Nov 5 – Dec 5, 2026
+**Track:** Set It and Forget It · **Chains:** Ethereum Sepolia (origin and destination) + Reactive Lasna · **Built for:** Reactive's omni model ([reactive-lib-omni](https://github.com/Reactive-Network/reactive-lib-omni)) · **Built at:** Reactive Omni Buildathon, Nov 5 – Dec 5, 2026 · **Judges:** [check it in 2 minutes](JUDGES.md)
 
-Lock ETH for an heir and pick a window, say 180 days. If you go silent for that long, the ETH goes to your heir. There's no keeper, no bot, no server, and the heir doesn't have to do anything. A Reactive contract keeps the clock.
+Lock ETH for an heir and pick a window, say 180 days. If you go silent for that long, the ETH goes to your heir. There's no keeper, no bot, no server, and the heir doesn't have to do anything. A Reactive contract keeps the clock, and your normal wallet use keeps it alive: any token you send, from any contract on the chain, counts as proof of life.
+
+## For judges: verify in 2 minutes
+
+No wallet, key or `.env` needed.
+
+| Do this | You see |
+|---|---|
+| `./tools/check-live.sh` (needs [Foundry](https://getfoundry.sh)'s `cast`, `jq`, `curl`) | **24 PASS, 0 FAIL** (Nov 28, 2026), read live from Sepolia, Lasna and Sourcify: the four contracts, how they point at each other, the vault rejecting a forged callback sender, each step of the recorded loop in order (origin tx → callback through the proxy → heir paid → will marked Released) and each of the six Lasna react txs |
+| `npm install && git clone --depth 1 https://github.com/Reactive-Network/reactive-lib-omni lib/reactive-lib-omni && npm test` | 12 end-to-end tests pass on an in-process EVM, with a stand-in system contract and a relay that play Reactive's part. No Foundry or network needed |
+| [The live run table](#live-run-nov-28-2026-240-second-window) | Every trigger tx, Lasna react tx and Sepolia callback tx of one full loop, linked to Etherscan and Reactscan |
+| [deployments/lasna.json](deployments/lasna.json), [evidence/](evidence/) | The deployed addresses on both chains, and the same loop as JSON |
 
 ## The problem
 
-Self-custody has no plan for when the owner dies or loses their keys. Today's on-chain wills and dead man's switches all have the same weak point: something has to notice the deadline has passed and send the transaction.
-- **The heir claims.** They need to know the contract exists, have gas, and understand what to do.
+Self-custody has no plan for when the owner dies or loses their keys. Chainalysis estimated in 2020 that about 3.7 million BTC, roughly 20% of all bitcoin mined by then, were already lost or stranded. Today's on-chain wills and dead man's switches all share one weak point: something has to notice the deadline has passed and send the transaction.
+
+- **The heir claims.** They need to know the contract exists, have gas, and understand what to do, at the worst moment of their life.
 - **A keeper bot claims.** Someone has to keep running it for years, and you have to trust it.
 - **The owner has to keep pinging.** Forget to ping while you're actually using your wallet, and your heir gets everything.
 
-Heirloom deals with all three. The reactive contract decides when to warn and when to release. It also counts the owner's normal wallet use as proof of life: any token transfer the owner sends, from any contract on the chain, resets the clock. You never have to remember to ping.
+Heirloom removes all three. The reactive contract decides when to warn and when to release, and it counts the owner's normal wallet use as proof of life. You never have to remember to ping.
 
 ## How it works
 
@@ -39,32 +51,39 @@ sequenceDiagram
     V-->>R: Released → stop tracking, unsubscribe, stop CRON when idle
 ```
 
-**`HeirloomReactive`** (Lasna) runs the logic. The other contracts just carry out what it decides.
-- **Built for the omni model.** It uses [reactive-lib-omni](https://github.com/Reactive-Network/reactive-lib-omni): `react()` runs on Lasna itself, called by the system contract (`onlySystem`), so it changes its own subscriptions directly and asks for callbacks with `SYSTEM.requestCallbackV_1_0()`.
-- **Subscriptions.** `setVault()` (deployer only, once) subscribes to the vault's `WillCreated`, `WillUpdated`, `Heartbeat`, `WillCancelled` and `Released` events.
-- **Per-owner watch.** When a will is created, `react()` subscribes to `Transfer(from = owner)` on *any* contract (`address(0)`). It drops that subscription when the will ends.
-- **CRON only when needed.** CRON ticks are billed whether or not there is work, so the contract subscribes to the CRON topic when the first will appears and unsubscribes when the last one ends. An idle Heirloom costs nothing.
+**[`HeirloomReactive`](src/HeirloomReactive.sol)** (Lasna) runs the logic. The other contracts just carry out what it decides.
+- **Omni model.** `react()` runs on Lasna itself, called by the system contract (`onlySystem`, [:93](src/HeirloomReactive.sol#L93-L122)), so it changes its own subscriptions directly and asks for callbacks with `SYSTEM.requestCallbackV_1_0()` ([:223](src/HeirloomReactive.sol#L223-L230)).
+- **Subscriptions.** `setVault()` (deployer only, once) subscribes to the vault's `WillCreated`, `WillUpdated`, `Heartbeat`, `WillCancelled` and `Released` events ([:75](src/HeirloomReactive.sol#L75-L85)).
+- **Per-owner watch.** When a will is created, `react()` subscribes to `Transfer(from = owner)` on *any* contract (`address(0)`) ([:137](src/HeirloomReactive.sol#L137)). It drops that subscription when the will ends ([:200](src/HeirloomReactive.sol#L200-L212)).
+- **CRON only when needed.** CRON ticks are billed whether or not there is work, so the contract subscribes to the CRON topic when the first will appears and unsubscribes when the last one ends ([:215](src/HeirloomReactive.sol#L215-L219)). An idle Heirloom costs nothing.
 - **Clock.** It keeps each owner's `lastSeen`. Only transfers *sent* by the owner count; tokens anyone sends *to* the owner don't.
-- **CRON scan.** On each tick it checks wills with a rotating cursor, 20 per tick, so any number of wills is covered. It warns at 80% of the window and releases at 100%. If a release doesn't go through, it retries every quarter window.
-- **Syncing the vault.** It tells the vault about outside activity right away when a will has been warned. Otherwise it does so at most once per quarter window, which keeps callback fees bounded.
+- **CRON scan.** On each tick it checks wills with a rotating cursor, 20 per tick, so any number of wills is covered ([:170](src/HeirloomReactive.sol#L170-L198)). It warns at 80% of the window and releases at 100%. If a release doesn't go through, it asks again every quarter window.
+- **Syncing the vault.** It tells the vault about outside activity right away when a will has been warned. Otherwise it does so at most once per quarter window, which keeps callback fees bounded ([:161](src/HeirloomReactive.sol#L161-L167)).
 
-**`HeirloomVault`** (Sepolia) holds the wills and receives the callbacks.
-- **Who can call back.** A callback must come through the callback proxy (`onlyServiceProvider`) and carry the address of our HeirloomReactive, which Reactive writes into the first argument (`onlyCallbackSender`). The vault is deployed after the reactive contract so that address is fixed at construction.
-- **On-chain re-check.** `release()` checks the deadline again on-chain. A wrong, replayed or early callback can't pay out; the vault just emits `ReleaseSkipped`.
-- **Owner actions.** The owner can `ping()`, `deposit()`, `updateWill()` or `cancel()` at any time. Each of these counts as proof of life.
+**[`HeirloomVault`](src/HeirloomVault.sol)** (Sepolia) holds the wills and receives the callbacks.
+- **Who can call back.** A callback must come through the callback proxy (`onlyServiceProvider`) and carry the address of our HeirloomReactive, which Reactive writes into the first argument (`onlyCallbackSender`) ([:129](src/HeirloomVault.sol#L129-L166)). The vault is deployed after the reactive contract, so that address is fixed at construction.
+- **On-chain re-check.** `release()` checks the deadline again on-chain. A wrong, replayed or early callback can't pay out; the vault just emits `ReleaseSkipped` ([:151](src/HeirloomVault.sol#L151-L166)).
+- **Owner actions.** The owner can `ping()`, `deposit()`, `updateWill()` or `cancel()` at any time ([:90](src/HeirloomVault.sol#L90-L121)). Each of these counts as proof of life.
 
-**`HeirloomEscrow`** holds the heirs' ETH, separate from the vault's own balance. The vault's balance pays Reactive's callback fees through `pay()`, so a fee can never come out of an inheritance. Both contracts expose `coverDebt()` so anyone can settle a debt from their balance and restart them.
+**`HeirloomEscrow`** holds the heirs' ETH, separate from the vault's own balance ([:16](src/HeirloomVault.sol#L16-L31)). The vault's balance pays Reactive's callback fees, so a fee can never come out of an inheritance. Both contracts expose `coverDebt()` so anyone can settle a debt from their balance and restart them.
 
-## Judging criteria
+## Claims (every one checkable)
 
-| Criterion | Where to look |
-|---|---|
-| **Execution** | `deployments/lasna.json` (addresses), `evidence/` (origin tx → Lasna react tx → Sepolia callback tx for warn, revive and release), and the demo video. |
-| **Integration** | The reactive contract does the real work: it holds all the per-owner state and the time logic, and it adds and drops its own subscriptions. Remove it and the vault can't release at all. Following an owner's transfers across *every* contract is something only Reactive's event subscriptions can do. |
-| **Usefulness** | Inheritance in self-custody is a real, unsolved gap. You set it up once and never think about it again, because normal wallet use keeps it alive. |
-| **Craft** | Ten end-to-end tests run the whole loop on an in-process EVM, with a relay standing in for Reactive. They cover warning, revive by an outside transfer, incoming transfers ignored, forged and early callbacks rejected, release of the exact amount, fee/escrow separation, `ping()`/`cancel()`, and many wills. |
+| Claim | Where in code | Check |
+|---|---|---|
+| Creating a will makes the reactive contract track the owner, subscribe to the owner's transfers on every contract, and start CRON | [`HeirloomReactive.sol:130`](src/HeirloomReactive.sol#L130-L146) | test 1, live step 1 |
+| A token transfer *from* the owner, on a contract that has nothing to do with Heirloom, revives a warned will | [`HeirloomReactive.sol:118`](src/HeirloomReactive.sol#L118-L121), [`:149`](src/HeirloomReactive.sol#L149-L168), [`HeirloomVault.sol:129`](src/HeirloomVault.sol#L129-L142) | test 4, live step 3 |
+| Tokens sent *to* the owner don't count (anyone can send anyone a token) | the subscription filters on `from` ([`HeirloomReactive.sol:137`](src/HeirloomReactive.sol#L137)) | test 5 |
+| Warning at 80% of the window, release at 100%, never earlier | [`HeirloomReactive.sol:181`](src/HeirloomReactive.sol#L181-L194) | tests 2, 3, 7, live steps 2, 4 and 5 |
+| Only the callback proxy, carrying our HeirloomReactive's address, can warn, revive or release | [`HeirloomVault.sol:129`](src/HeirloomVault.sol#L129-L166) | tests 6, 12, `check-live.sh` |
+| An early or replayed release callback pays nothing | [`HeirloomVault.sol:154`](src/HeirloomVault.sol#L154-L158) | test 6 |
+| A callback with a future timestamp can't push the deadline past now + window | [`HeirloomVault.sol:134`](src/HeirloomVault.sol#L134) | test 12 |
+| The heir receives exactly the locked amount; tracking, the subscription and CRON are dropped afterwards | [`HeirloomVault.sol:151`](src/HeirloomVault.sol#L151-L166), [`HeirloomReactive.sol:200`](src/HeirloomReactive.sol#L200-L219) | test 7, live steps 5 and 6 |
+| Callback fees can't come out of an inheritance | [`HeirloomVault.sol:16`](src/HeirloomVault.sol#L16-L31), [`:196`](src/HeirloomVault.sol#L196-L200) | test 8 |
+| `ping()` revives, `cancel()` refunds and stops tracking | [`HeirloomVault.sol:110`](src/HeirloomVault.sol#L110-L121) | test 9 |
+| Any number of wills is covered, more than one tick scans | [`HeirloomReactive.sol:170`](src/HeirloomReactive.sol#L170-L198) | tests 10, 11 (25 wills, 20 per tick) |
 
-### Live run (Nov 28, 2026, 240-second window)
+## Live run (Nov 28, 2026, 240-second window)
 
 Contracts (all verified on [Sourcify](https://sourcify.dev), exact match):
 
@@ -75,18 +94,36 @@ Contracts (all verified on [Sourcify](https://sourcify.dev), exact match):
 | HeirloomEscrow | Ethereum Sepolia | [`0x5c1646917fAE9FdB21cca71CB78A1E3640C228AF`](https://sepolia.etherscan.io/address/0x5c1646917fAE9FdB21cca71CB78A1E3640C228AF) |
 | MockToken (HDT) | Ethereum Sepolia | [`0xd3a2A220b17977F034ABe37a28D8202d48f4e9c3`](https://sepolia.etherscan.io/address/0xd3a2A220b17977F034ABe37a28D8202d48f4e9c3) |
 
-The full loop, in order (`evidence/run-20261128T102528Z.json`):
+The full loop, in order ([evidence/run-20261128T102528Z.json](evidence/run-20261128T102528Z.json)):
 
 | Step | Trigger tx | Reactive tx (Lasna) | Callback tx (Sepolia) |
 |---|---|---|---|
-| Will created, owner tracked, CRON on | [createWill](https://sepolia.etherscan.io/tx/0x84c009fc3baf9f4975c55633c7f943733968c10bc4c4bcedbdc37a11b9779499) | [react](https://lasna.reactscan.net/tx/0xfb2cc4611910c3a48f8f21595886bdc9c80cb955b8bc89a8c2fc823458ef1d05) | none needed |
-| 80% silent → warning | Cron100 tick | [react](https://lasna.reactscan.net/tx/0x53e31fcc858205b0ba592003f27c2b60538636a9b27c04210f8ebd992e1575a2) | [warn → InactivityWarning](https://sepolia.etherscan.io/tx/0xb9df929bd3dbd0bb2e0058894c84d80e279016a0eb0ae1994af884b4e6110096) |
-| Owner moves a token elsewhere → revived | [HDT transfer](https://sepolia.etherscan.io/tx/0x61a8d7fcbbf9b44f61a10d412b219e0dfef5f68ad7277a116d17e3581f12c8fc) | [react](https://lasna.reactscan.net/tx/0x738937e2622b5986e17dc8606b1c67092e919a67c8777dd2f14e541c9abfae5d) | [recordActivity → Revived](https://sepolia.etherscan.io/tx/0x731520a92c33682cf773ff35f4f8c1c13e5c2354eb0f10f1962a76546048f32c) |
-| 80% silent again → warning | Cron100 tick | [react](https://lasna.reactscan.net/tx/0x63f1a031c03ca1e9e92e1c4be0949645654883d85072703fb9f7d2aa0d46f550) | [warn → InactivityWarning](https://sepolia.etherscan.io/tx/0x720d0aebc5a6267f55688ad19e2ed6a23f7982322da572a0c7ce63aa34c0e87a) |
-| 100% silent → release, 0.001 ETH to the heir | Cron100 tick | [react](https://lasna.reactscan.net/tx/0x786cb4f7f97c8e46869458d3f0b8206c9b609da0170d4d37a2dd34f1a98b2831) | [release → Released](https://sepolia.etherscan.io/tx/0x7b3f55ddc3a6c88dd877100fb9a213c0e846d21e48a1c34be89aae52711f58a9) |
-| Released → tracking dropped, CRON off | Released event | [react](https://lasna.reactscan.net/tx/0x13be0fdc87677c30f4acc8466e7273da491c377424a1048980234b541d46aa27) | none needed |
+| 1 Will created, owner tracked, CRON on | [createWill](https://sepolia.etherscan.io/tx/0x84c009fc3baf9f4975c55633c7f943733968c10bc4c4bcedbdc37a11b9779499) | [react](https://lasna.reactscan.net/tx/0xfb2cc4611910c3a48f8f21595886bdc9c80cb955b8bc89a8c2fc823458ef1d05) | none needed |
+| 2 80% silent → warning | Cron100 tick | [react](https://lasna.reactscan.net/tx/0x53e31fcc858205b0ba592003f27c2b60538636a9b27c04210f8ebd992e1575a2) | [warn → InactivityWarning](https://sepolia.etherscan.io/tx/0xb9df929bd3dbd0bb2e0058894c84d80e279016a0eb0ae1994af884b4e6110096) |
+| 3 Owner moves a token elsewhere → revived | [HDT transfer](https://sepolia.etherscan.io/tx/0x61a8d7fcbbf9b44f61a10d412b219e0dfef5f68ad7277a116d17e3581f12c8fc) | [react](https://lasna.reactscan.net/tx/0x738937e2622b5986e17dc8606b1c67092e919a67c8777dd2f14e541c9abfae5d) | [recordActivity → Revived](https://sepolia.etherscan.io/tx/0x731520a92c33682cf773ff35f4f8c1c13e5c2354eb0f10f1962a76546048f32c) |
+| 4 80% silent again → warning | Cron100 tick | [react](https://lasna.reactscan.net/tx/0x63f1a031c03ca1e9e92e1c4be0949645654883d85072703fb9f7d2aa0d46f550) | [warn → InactivityWarning](https://sepolia.etherscan.io/tx/0x720d0aebc5a6267f55688ad19e2ed6a23f7982322da572a0c7ce63aa34c0e87a) |
+| 5 100% silent → release, 0.001 ETH to the heir | Cron100 tick | [react](https://lasna.reactscan.net/tx/0x786cb4f7f97c8e46869458d3f0b8206c9b609da0170d4d37a2dd34f1a98b2831) | [release → Released](https://sepolia.etherscan.io/tx/0x7b3f55ddc3a6c88dd877100fb9a213c0e846d21e48a1c34be89aae52711f58a9) |
+| 6 Released → tracking dropped, CRON off | Released event | [react](https://lasna.reactscan.net/tx/0x13be0fdc87677c30f4acc8466e7273da491c377424a1048980234b541d46aa27) | none needed |
 
 After the last step the contract holds no wills, so it has unsubscribed from CRON and no more reactive transactions are billed.
+
+## Judging criteria
+
+| Criterion | Where to look |
+|---|---|
+| **Execution:** does it run, with reactive txs and the callbacks they trigger? | The [live run table](#live-run-nov-28-2026-240-second-window) (origin tx → Lasna react tx → Sepolia callback tx for warn, revive, warn and release), `./tools/check-live.sh` (24 PASS), and the demo video |
+| **Integration:** does the reactive contract do real work, or is it bolted on? | It holds all the per-owner state and all the time logic, and it adds and drops its own subscriptions, including CRON, at runtime. Remove it and the vault can never release. Following one owner's transfers across *every* contract on the chain is something only Reactive's event subscriptions can do |
+| **Usefulness:** a real problem? | Inheritance in self-custody is a real, unsolved gap. You set it up once and never think about it again, because normal wallet use keeps it alive |
+| **Craft:** code, demo, docs | Three small contracts (about 440 lines), 12 end-to-end tests, a claims table with file:line, a live checker and a scripted demo that records every tx |
+| **Set It and Forget It:** a tool you'd actually keep running | That is the whole point: one `createWill`, then nothing, for years. The heir doesn't need to know anything either, and an idle Heirloom stops its own CRON so it costs nothing |
+
+## Why this needs Reactive Network
+
+The release has to happen on Ethereum, at a time nobody schedules, triggered by the *absence* of events, and paid to someone who may not even know the will exists. Without Reactive that takes a keeper you trust or one you pay (Gelato, Chainlink Automation) polling for years, plus an owner who remembers to ping.
+
+Reactive gives Heirloom two things no origin-chain contract can have:
+1. **Subscriptions that follow a person, not a contract.** `Transfer(from = owner)` on `address(0)` matches every ERC-20 and ERC-721 on the chain, so the owner's ordinary activity is the heartbeat. The subscription is added and removed by the reactive contract itself, at runtime, per owner.
+2. **A clock that sends transactions.** CRON ticks make silence observable, and the callback proxy delivers the warning and the release with an authenticated sender.
 
 ## Run the tests
 
@@ -109,7 +146,8 @@ git clone --depth 1 https://github.com/Reactive-Network/reactive-lib-omni lib/re
 export SEPOLIA_RPC=... LASNA_RPC=https://lasna-rpc.rnk.dev/ PRIVATE_KEY=0x... SEPOLIA_CALLBACK_PROXY=0x...
 ./script/deploy.sh   # HeirloomReactive on Lasna, then the vault on Sepolia, then setVault; writes deployments/lasna.json
 export OWNER_KEY=0x... HEIR=0x...
-./script/demo.sh                                         # writes evidence/run-*.json
+./script/demo.sh     # writes evidence/run-*.json
+./tools/check-live.sh
 ```
 
 - **lREACT for the reactive contract.** Send SepETH from the deploying key to the Reactive faucet on Sepolia, `0x9b9BB25f1A81078C544C829c5EB7822d747Cf434`.
@@ -118,10 +156,17 @@ export OWNER_KEY=0x... HEIR=0x...
 - **Demo settings.** `WINDOW` (default 300 s) and `WILL_VALUE` (default 0.01 ETH) are adjustable; the live run used a 240-second window, 0.001 ETH and Cron100, which ticks about every 110 seconds on Lasna. Each reactive transaction cost about 0.01 lREACT on Lasna.
 - **Real use.** A real deployment would use a window of months and Cron10000, about once every three hours.
 
-## Limits
+## Trust model & limitations
 
-- **Plain ETH transfers.** These emit no logs, so Reactive can't see them. An owner who only ever moves plain ETH needs to call `ping()`, or set a window long enough to cover it.
-- **Heirs that refuse ETH.** If the heir is a contract that rejects ETH, the release reverts. The reactive contract keeps retrying, and the owner can change the heir as long as they're alive.
-- **Timing.** The warning and release fire on CRON ticks, so they can come up to one tick after the deadline. The vault's on-chain check means a release is never early.
+- **Funds only go to the heir or back to the owner.** No callback can send ETH anywhere else; `cancel()` is owner-only.
+- **One reactive contract, fixed at construction.** The vault accepts callbacks only through Sepolia's callback proxy and only when they carry the address of the HeirloomReactive it was built with. The deployer key can call `setVault()` once and nothing else; a different reactive contract from the same key is rejected (`check-live.sh` probes this on the live vault).
+- **Plain ETH transfers emit no logs**, so Reactive can't see them. An owner who only ever moves plain ETH needs to call `ping()`, or set a window long enough to cover it.
+- **Heirs that refuse ETH.** If the heir is a contract that rejects ETH, the release reverts. The reactive contract keeps asking, and the owner can change the heir as long as they're alive.
+- **Fees.** Callbacks are paid from the vault's own balance. Anyone can top it up by sending ETH to the vault; it never touches the escrow. If a contract runs out, anyone can top it up and call `coverDebt()`.
+- **Timing.** Warnings and releases fire on CRON ticks, so they can come up to one tick after the deadline. The vault's on-chain check means a release is never early.
+
+## AI usage
+
+The contracts, tests, scripts and docs were written with the help of Claude (Anthropic) as a coding assistant. Every claim above is backed by a test or an onchain transaction you can check.
 
 License: MIT

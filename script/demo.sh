@@ -46,5 +46,5 @@ R2=$(wait_event "Released(address,address,uint256)" "callback release")
 
 jq -n --arg owner "$OWNER" --arg heir "$HEIR" --arg t1 "$T1" --arg t3 "$T3" --arg w1 "$W1" --arg r1 "$R1" --arg w2 "$W2" --arg r2 "$R2" \
   '{owner:$owner,heir:$heir,origin:{createWill:$t1,outsideTransfer:$t3},callbacks:{warn:$w1,revived:$r1,warn2:$w2,release:$r2},
-    note:"Reactive txs: open the HeirloomReactive address on https://lasna.reactscan.net and match by time"}' > "$OUT"
+    reactive:{},note:"Fill .reactive (track_on_WillCreated, cron_warn, transfer_revive, cron_warn2, cron_release, drop_on_Released) with the Lasna react tx hashes from https://lasna.reactscan.net (match by time); tools/check-live.sh checks each one"}' > "$OUT"
 cat "$OUT"
