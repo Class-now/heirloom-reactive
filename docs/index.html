@@ -1,0 +1,317 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Heirloom live</title>
+<meta name="description" content="Live state of Heirloom, a dead man's switch run by a Reactive contract: read straight from Ethereum Sepolia and Reactive Lasna in your browser.">
+<style>
+:root {
+  --bg: #f7f7f5; --panel: #ffffff; --ink: #1d1f22; --muted: #5d636b; --line: #e2e3e0;
+  --accent: #2456c9; --ok: #1d7a46; --warn: #a76100; --bad: #b3261e; --code: #f0f1ee;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #131416; --panel: #1b1d20; --ink: #e8e9ea; --muted: #9aa0a7; --line: #2c2f33;
+          --accent: #7fa6ff; --ok: #5cc98b; --warn: #f0b052; --bad: #ff8a80; --code: #23262a; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.55 system-ui, -apple-system, "Segoe UI", sans-serif; }
+main { max-width: 960px; margin: 0 auto; padding: 24px 16px 64px; }
+h1 { font-size: 26px; margin: 0 0 4px; }
+h2 { font-size: 18px; margin: 0 0 12px; }
+p { margin: 0 0 10px; }
+a { color: var(--accent); }
+.sub { color: var(--muted); margin-bottom: 20px; }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 18px; margin: 0 0 18px; }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; }
+.kv { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; min-width: 0; }
+.kv b { display: block; font-size: 12px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .03em; }
+.kv > span { display: block; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+code, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; }
+code { background: var(--code); padding: 1px 5px; border-radius: 4px; }
+input, select, button { font: inherit; color: inherit; }
+input, select { background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 7px 9px; width: 100%; min-width: 0; }
+button { background: var(--accent); color: #fff; border: 0; border-radius: 6px; padding: 8px 14px; cursor: pointer; }
+button.ghost { background: transparent; color: var(--accent); border: 1px solid var(--line); }
+button:disabled { opacity: .5; cursor: default; }
+.row { display: flex; gap: 8px; flex-wrap: wrap; align-items: end; }
+.row > label { flex: 1 1 220px; min-width: 0; }
+label small { display: block; color: var(--muted); font-size: 12px; margin-bottom: 3px; }
+.table { width: 100%; overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; min-width: 620px; }
+th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .03em; font-weight: 600; }
+.ok { color: var(--ok); } .warn { color: var(--warn); } .bad { color: var(--bad); } .muted { color: var(--muted); }
+.pill { display: inline-block; border-radius: 99px; padding: 1px 9px; font-size: 13px; border: 1px solid currentColor; }
+.bar { height: 8px; background: var(--code); border-radius: 99px; overflow: hidden; margin-top: 6px; }
+.bar > i { display: block; height: 100%; width: 0; background: var(--ok); transition: width .4s; }
+.bar > i.w { background: var(--warn); } .bar > i.r { background: var(--bad); }
+#log { max-height: 180px; overflow-y: auto; background: var(--code); border-radius: 6px; padding: 8px 10px; margin-top: 10px; white-space: pre-wrap; }
+footer { color: var(--muted); font-size: 13px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Heirloom, live</h1>
+  <p class="sub">A dead man's switch that nobody has to run. This page has no server: it reads the contracts on Ethereum Sepolia and Reactive Lasna from your browser through public RPCs. <a href="https://github.com/Class-now/heirloom-reactive">Code and README</a></p>
+
+  <section class="panel" id="health">
+    <h2>Contracts right now</h2>
+    <div class="grid">
+      <div class="kv"><b>HeirloomReactive (Lasna)</b><span id="h-reactive" class="mono">…</span></div>
+      <div class="kv"><b>Wills it is tracking</b><span id="h-owners">…</span></div>
+      <div class="kv"><b>Its lREACT for reactive txs</b><span id="h-rbal">…</span></div>
+      <div class="kv"><b>HeirloomVault (Sepolia)</b><span id="h-vault" class="mono">…</span></div>
+      <div class="kv"><b>Vault's SepETH for callbacks</b><span id="h-vbal">…</span></div>
+      <div class="kv"><b>Shortest window allowed</b><span id="h-min">…</span></div>
+      <div class="kv"><b>Reactive watches this vault</b><span id="h-link">…</span></div>
+      <div class="kv"><b>Latest blocks</b><span id="h-blocks">…</span></div>
+    </div>
+  </section>
+
+  <section class="panel" id="lookup">
+    <h2>Look up a will</h2>
+    <div class="row">
+      <label><small>Owner address</small><input id="owner" class="mono" spellcheck="false" autocomplete="off"></label>
+      <button id="go">Look up</button>
+      <button id="use-mine" class="ghost" hidden>Use my wallet</button>
+    </div>
+    <p class="muted" style="margin-top:8px">Prefilled with the owner from the recorded run below, whose will was released to the heir.</p>
+    <div class="grid" style="margin-top:12px">
+      <div class="kv"><b>Stage on the vault</b><span id="w-stage">…</span></div>
+      <div class="kv"><b>Heir</b><span id="w-heir" class="mono">…</span></div>
+      <div class="kv"><b>Locked</b><span id="w-bal">…</span></div>
+      <div class="kv"><b>Window</b><span id="w-window">…</span></div>
+      <div class="kv"><b>Last sign of life (vault)</b><span id="w-seen">…</span></div>
+      <div class="kv"><b>Release at</b><span id="w-release">…</span><div class="bar"><i id="w-bar"></i></div></div>
+      <div class="kv"><b>Stage on Lasna</b><span id="t-stage">…</span></div>
+      <div class="kv"><b>Last sign of life (Lasna)</b><span id="t-seen">…</span></div>
+    </div>
+  </section>
+
+  <section class="panel" id="try">
+    <h2>Try it with your own wallet</h2>
+    <p>Lock a little SepETH for an heir with a short window, then stop using the wallet and watch the warning and the release arrive here as callbacks. Send any ERC-20 or NFT from the same wallet in between and the clock resets. You need a browser wallet on Ethereum Sepolia; nothing here asks for a signature except the transactions you click.</p>
+    <div class="row">
+      <label><small>Heir address</small><input id="heir" class="mono" spellcheck="false" autocomplete="off" placeholder="0x…"></label>
+      <label style="flex:0 1 150px"><small>Window</small>
+        <select id="window"><option value="240">4 minutes</option><option value="600" selected>10 minutes</option><option value="3600">1 hour</option><option value="15552000">180 days</option></select></label>
+      <label style="flex:0 1 140px"><small>Amount (SepETH)</small><input id="amount" value="0.001" inputmode="decimal"></label>
+    </div>
+    <div class="row" style="margin-top:10px">
+      <button id="connect">Connect wallet</button>
+      <button id="create" disabled>Create will</button>
+      <button id="ping" class="ghost" disabled>Ping (proof of life)</button>
+      <button id="cancel" class="ghost" disabled>Cancel and refund</button>
+    </div>
+    <div id="log" class="mono">Not connected.</div>
+  </section>
+
+  <section class="panel" id="run">
+    <h2>The recorded run, checked live</h2>
+    <p>One full loop from Nov 28, 2026 with a 240-second window. Every row is fetched again now: the receipt status and block time of each transaction on its chain.</p>
+    <div class="table"><table>
+      <thead><tr><th>Step</th><th>Trigger (Sepolia)</th><th>Reactive tx (Lasna)</th><th>Callback (Sepolia)</th></tr></thead>
+      <tbody id="steps"></tbody>
+    </table></div>
+  </section>
+
+  <footer>RPCs: <span id="rpcs" class="mono"></span>. Override with <code>?sepolia=URL&amp;lasna=URL</code>. If a chain shows "unreachable", its RPC refused this browser; the links still go to Etherscan and Reactscan.</footer>
+</main>
+<script>
+'use strict';
+const D = {
+  vault: '0x5244b6F267B657FE25A8352d2E1b3Aa3ba721b47',
+  reactive: '0x7Aea6C995BA3D371438A6927CA89d596DA2C6BdF',
+  demoOwner: '0x70D9F19484C9d1b15cBC9e941945Ae0bb7071D98',
+  sepoliaId: '0xaa36a7',
+};
+const q = new URLSearchParams(location.search);
+const RPC = {
+  sepolia: q.get('sepolia') || 'https://ethereum-sepolia-rpc.publicnode.com',
+  lasna: q.get('lasna') || 'https://lasna-rpc.rnk.dev/',
+};
+const SCAN = { sepolia: 'https://sepolia.etherscan.io', lasna: 'https://lasna.reactscan.net' };
+// Selectors: first 4 bytes of keccak256 of the signature.
+const SEL = {
+  wills: '0xa4cb92fa', releaseAt: '0x8fe85305', minWindow: '0xac66a3ef', tracked: '0x22d90ef9',
+  ownersCount: '0xb9488546', vault: '0xfbfa77cf', createWill: '0x8a614128', ping: '0x5c36b186', cancel: '0xea8a1af0',
+};
+const STEPS = [
+  ['1 Will created, owner tracked, CRON on', ['createWill', '0x84c009fc3baf9f4975c55633c7f943733968c10bc4c4bcedbdc37a11b9779499'], '0xfb2cc4611910c3a48f8f21595886bdc9c80cb955b8bc89a8c2fc823458ef1d05', null],
+  ['2 Silent for 80% of the window: warning', ['CRON tick', null], '0x53e31fcc858205b0ba592003f27c2b60538636a9b27c04210f8ebd992e1575a2', ['warn', '0xb9df929bd3dbd0bb2e0058894c84d80e279016a0eb0ae1994af884b4e6110096']],
+  ['3 Owner sends a token elsewhere: revived', ['HDT transfer', '0x61a8d7fcbbf9b44f61a10d412b219e0dfef5f68ad7277a116d17e3581f12c8fc'], '0x738937e2622b5986e17dc8606b1c67092e919a67c8777dd2f14e541c9abfae5d', ['recordActivity', '0x731520a92c33682cf773ff35f4f8c1c13e5c2354eb0f10f1962a76546048f32c']],
+  ['4 Silent for 80% again: warning', ['CRON tick', null], '0x63f1a031c03ca1e9e92e1c4be0949645654883d85072703fb9f7d2aa0d46f550', ['warn', '0x720d0aebc5a6267f55688ad19e2ed6a23f7982322da572a0c7ce63aa34c0e87a']],
+  ['5 Silent for 100%: 0.001 ETH released to the heir', ['CRON tick', null], '0x786cb4f7f97c8e46869458d3f0b8206c9b609da0170d4d37a2dd34f1a98b2831', ['release', '0x7b3f55ddc3a6c88dd877100fb9a213c0e846d21e48a1c34be89aae52711f58a9']],
+  ['6 Released: tracking dropped, CRON off', ['Released event', null], '0x13be0fdc87677c30f4acc8466e7273da491c377424a1048980234b541d46aa27', null],
+];
+const VAULT_STAGES = ['None', 'Active', 'Warned', 'Released'];
+const LASNA_STAGES = ['Not tracked', 'Active', 'Warned'];
+
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const short = (h) => h.slice(0, 8) + '…' + h.slice(-6);
+const isAddr = (a) => /^0x[0-9a-fA-F]{40}$/.test(a || '');
+const pad = (hex) => hex.replace(/^0x/, '').toLowerCase().padStart(64, '0');
+const word = (data, i) => '0x' + data.slice(2 + 64 * i, 2 + 64 * (i + 1));
+const big = (h) => BigInt(h);
+const addrOf = (w) => '0x' + w.slice(-40);
+const eth = (wei, unit) => { const s = (Number(wei) / 1e18); return (s === 0 ? '0' : s < 0.0001 ? s.toExponential(2) : s.toFixed(4).replace(/0+$/, '').replace(/\.$/, '')) + ' ' + unit; };
+const dur = (s) => { s = Number(s); if (s < 120) return s + ' s'; if (s < 7200) return Math.round(s / 60) + ' min'; if (s < 172800) return (s / 3600).toFixed(1).replace(/\.0$/, '') + ' h'; return Math.round(s / 86400) + ' days'; };
+const when = (t) => { t = Number(t); if (!t) return '—'; const d = new Date(t * 1000); return d.toISOString().replace('T', ' ').slice(0, 19) + ' UTC'; };
+const link = (chain, kind, h, text) => `<a href="${SCAN[chain]}/${kind}/${h}" target="_blank" rel="noopener">${esc(text || short(h))}</a>`;
+
+let rid = 0;
+async function rpc(chain, method, params) {
+  const r = await fetch(RPC[chain], { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: ++rid, method, params }) });
+  if (!r.ok) throw new Error(chain + ' RPC HTTP ' + r.status);
+  const j = await r.json();
+  if (j.error) throw new Error(j.error.message || JSON.stringify(j.error));
+  return j.result;
+}
+const call = (chain, to, data) => rpc(chain, 'eth_call', [{ to, data }, 'latest']);
+const set = (id, html, cls) => { const el = $(id); el.innerHTML = html; el.className = (el.className.includes('mono') ? 'mono ' : '') + (cls || ''); };
+const down = (chain) => `<span class="bad">${chain} unreachable</span>`;
+
+async function health() {
+  $('h-reactive').innerHTML = link('lasna', 'address', D.reactive);
+  $('h-vault').innerHTML = link('sepolia', 'address', D.vault);
+  const [lasna, sep] = await Promise.allSettled([
+    Promise.all([call('lasna', D.reactive, SEL.ownersCount), rpc('lasna', 'eth_getBalance', [D.reactive, 'latest']), call('lasna', D.reactive, SEL.vault), rpc('lasna', 'eth_blockNumber', [])]),
+    Promise.all([rpc('sepolia', 'eth_getBalance', [D.vault, 'latest']), call('sepolia', D.vault, SEL.minWindow), rpc('sepolia', 'eth_blockNumber', [])]),
+  ]);
+  let blocks = [];
+  if (lasna.status === 'fulfilled') {
+    const [n, bal, v, b] = lasna.value;
+    const count = Number(big(n));
+    set('h-owners', count + (count ? ' (CRON on)' : ' (CRON off, nothing billed)'));
+    set('h-rbal', eth(big(bal), 'lREACT'));
+    const ok = addrOf(v).toLowerCase() === D.vault.toLowerCase();
+    set('h-link', ok ? 'yes, vault() = ' + short(D.vault) : 'no: ' + esc(addrOf(v)), ok ? 'ok' : 'bad');
+    blocks.push('Lasna ' + Number(big(b)).toLocaleString('en'));
+  } else { ['h-owners', 'h-rbal', 'h-link'].forEach((i) => set(i, down('Lasna'))); }
+  if (sep.status === 'fulfilled') {
+    const [bal, mw, b] = sep.value;
+    set('h-vbal', eth(big(bal), 'SepETH'));
+    set('h-min', dur(big(mw)));
+    blocks.unshift('Sepolia ' + Number(big(b)).toLocaleString('en'));
+  } else { ['h-vbal', 'h-min'].forEach((i) => set(i, down('Sepolia'))); }
+  set('h-blocks', blocks.join(' · ') || down('both chains'));
+}
+
+let lookupTimer = null;
+async function lookup() {
+  const owner = $('owner').value.trim();
+  if (!isAddr(owner)) { set('w-stage', 'Not an address', 'bad'); return; }
+  history.replaceState(null, '', '?owner=' + owner + (q.get('sepolia') ? '&sepolia=' + encodeURIComponent(RPC.sepolia) : '') + (q.get('lasna') ? '&lasna=' + encodeURIComponent(RPC.lasna) : ''));
+  const [v, t, now] = await Promise.allSettled([
+    call('sepolia', D.vault, SEL.wills + pad(owner)),
+    call('lasna', D.reactive, SEL.tracked + pad(owner)),
+    rpc('sepolia', 'eth_getBlockByNumber', ['latest', false]),
+  ]);
+  const chainNow = now.status === 'fulfilled' ? Number(big(now.value.timestamp)) : Math.floor(Date.now() / 1000);
+  if (v.status === 'fulfilled') {
+    const d = v.value;
+    const heir = addrOf(word(d, 0)), win = Number(big(word(d, 1))), seen = Number(big(word(d, 2))), stage = Number(big(word(d, 3))), bal = big(word(d, 4));
+    const cls = ['muted', 'ok', 'warn', 'bad'][stage] || '';
+    set('w-stage', `<span class="pill">${VAULT_STAGES[stage] || stage}</span>` + (stage === 0 ? ' <span class="muted">no will, or released and cleared</span>' : ''), cls);
+    set('w-heir', stage ? link('sepolia', 'address', heir) : '—');
+    set('w-bal', stage ? eth(bal, 'SepETH') : '—');
+    set('w-window', stage ? dur(win) : '—');
+    set('w-seen', stage ? when(seen) : '—');
+    if (stage === 1 || stage === 2) {
+      const at = seen + win, left = at - chainNow, frac = Math.min(1, Math.max(0, (chainNow - seen) / win));
+      set('w-release', when(at) + ' <span class="muted">(' + (left > 0 ? 'in ' + dur(left) : 'due now, waiting for the next CRON tick') + ')</span>');
+      $('w-bar').style.width = (frac * 100).toFixed(1) + '%';
+      $('w-bar').className = frac >= 1 ? 'r' : frac >= 0.8 ? 'w' : '';
+    } else { set('w-release', stage === 3 ? 'released to the heir' : '—'); $('w-bar').style.width = stage === 3 ? '100%' : '0'; $('w-bar').className = 'r'; }
+  } else { ['w-stage', 'w-heir', 'w-bal', 'w-window', 'w-seen', 'w-release'].forEach((i) => set(i, down('Sepolia'))); }
+  if (t.status === 'fulfilled') {
+    const d = t.value, stage = Number(big(word(d, 4))), seen = Number(big(word(d, 1)));
+    set('t-stage', `<span class="pill">${LASNA_STAGES[stage] || stage}</span>`, ['muted', 'ok', 'warn'][stage]);
+    set('t-seen', stage ? when(seen) : '—');
+  } else { ['t-stage', 't-seen'].forEach((i) => set(i, down('Lasna'))); }
+  clearTimeout(lookupTimer);
+  lookupTimer = setTimeout(lookup, 15000);
+}
+
+async function receipt(chain, h) {
+  try {
+    const r = await rpc(chain, 'eth_getTransactionReceipt', [h]);
+    if (!r) return '<span class="warn">not found</span>';
+    const b = await rpc(chain, 'eth_getBlockByNumber', [r.blockNumber, false]);
+    const ok = r.status === '0x1';
+    return `<span class="${ok ? 'ok' : 'bad'}">${ok ? '✓ success' : '✗ reverted'}</span> <span class="muted">${when(big(b.timestamp)).slice(11, 19)}</span>`;
+  } catch (e) { return `<span class="bad">${chain === 'lasna' ? 'Lasna' : 'Sepolia'} unreachable</span>`; }
+}
+async function steps() {
+  const tb = $('steps');
+  tb.innerHTML = STEPS.map(([label, trig, react, cb], i) => `<tr>
+    <td>${esc(label)}</td>
+    <td>${trig[1] ? link('sepolia', 'tx', trig[1], trig[0]) + `<br><span id="s${i}a">…</span>` : '<span class="muted">' + esc(trig[0]) + '</span>'}</td>
+    <td>${link('lasna', 'tx', react, 'react')}<br><span id="s${i}b">…</span></td>
+    <td>${cb ? link('sepolia', 'tx', cb[1], cb[0]) + `<br><span id="s${i}c">…</span>` : '<span class="muted">none needed</span>'}</td></tr>`).join('');
+  await Promise.all(STEPS.flatMap(([, trig, react, cb], i) => [
+    trig[1] && receipt('sepolia', trig[1]).then((h) => { $('s' + i + 'a').innerHTML = h; }),
+    receipt('lasna', react).then((h) => { $('s' + i + 'b').innerHTML = h; }),
+    cb && receipt('sepolia', cb[1]).then((h) => { $('s' + i + 'c').innerHTML = h; }),
+  ].filter(Boolean)));
+}
+
+// ---- wallet
+let me = null;
+const log = (s) => { const el = $('log'); el.textContent = (el.textContent === 'Not connected.' ? '' : el.textContent + '\n') + new Date().toISOString().slice(11, 19) + '  ' + s; el.scrollTop = el.scrollHeight; };
+const wallet = () => window.ethereum;
+async function connect() {
+  if (!wallet()) { log('No browser wallet found. Install one (for example MetaMask) and switch it to Ethereum Sepolia.'); return; }
+  try {
+    const accts = await wallet().request({ method: 'eth_requestAccounts' });
+    me = accts[0];
+    try { await wallet().request({ method: 'wallet_switchEthereumChain', params: [{ chainId: D.sepoliaId }] }); }
+    catch (e) { log('Switch the wallet to Ethereum Sepolia (chain id 11155111): ' + (e.message || e)); }
+    log('Connected ' + me);
+    ['create', 'ping', 'cancel'].forEach((i) => { $(i).disabled = false; });
+    $('use-mine').hidden = false;
+    $('connect').textContent = 'Connected ' + short(me);
+  } catch (e) { log('Wallet refused: ' + (e.message || e)); }
+}
+function weiHex(s) {
+  if (!/^\d*\.?\d+$/.test(s)) throw new Error('Amount must be a number, like 0.001');
+  const [i, f = ''] = s.split('.');
+  return '0x' + (BigInt(i || '0') * 10n ** 18n + BigInt((f + '0'.repeat(18)).slice(0, 18))).toString(16);
+}
+async function send(data, value, what) {
+  try {
+    const chain = await wallet().request({ method: 'eth_chainId' });
+    if (chain !== D.sepoliaId) { log('Wallet is on chain ' + parseInt(chain, 16) + ', not Sepolia (11155111).'); return; }
+    const h = await wallet().request({ method: 'eth_sendTransaction', params: [{ from: me, to: D.vault, data, value: value || '0x0' }] });
+    log(what + ' sent: ' + SCAN.sepolia + '/tx/' + h);
+    for (let k = 0; k < 60; k++) {
+      await new Promise((r) => setTimeout(r, 4000));
+      const r = await rpc('sepolia', 'eth_getTransactionReceipt', [h]).catch(() => null);
+      if (r) { log(what + (r.status === '0x1' ? ' confirmed. The reactive contract on Lasna picks it up within a few blocks.' : ' reverted (see Etherscan for the reason).')); break; }
+    }
+    $('owner').value = me; lookup(); health();
+  } catch (e) { log(what + ' not sent: ' + (e.message || e)); }
+}
+$('create').onclick = () => {
+  const heir = $('heir').value.trim();
+  if (!isAddr(heir)) { log('Heir must be an address (0x + 40 hex characters).'); return; }
+  if (heir.toLowerCase() === me.toLowerCase()) { log('The heir cannot be the owner.'); return; }
+  let v; try { v = weiHex($('amount').value.trim()); } catch (e) { log(e.message); return; }
+  send(SEL.createWill + pad(heir) + pad(Number($('window').value).toString(16)), v, 'createWill');
+};
+$('ping').onclick = () => send(SEL.ping, null, 'ping');
+$('cancel').onclick = () => send(SEL.cancel, null, 'cancel');
+$('connect').onclick = connect;
+$('use-mine').onclick = () => { $('owner').value = me; lookup(); };
+$('go').onclick = lookup;
+$('owner').addEventListener('keydown', (e) => { if (e.key === 'Enter') lookup(); });
+
+$('rpcs').textContent = RPC.sepolia + ' · ' + RPC.lasna;
+$('owner').value = isAddr(q.get('owner')) ? q.get('owner') : D.demoOwner;
+health(); lookup(); steps();
+setInterval(health, 30000);
+</script>
+</body>
+</html>

@@ -1,6 +1,6 @@
 # Heirloom: a dead man's switch that nobody has to run
 
-**Track:** Set It and Forget It · **Chains:** Ethereum Sepolia (origin and destination) + Reactive Lasna · **Built for:** Reactive's omni model ([reactive-lib-omni](https://github.com/Reactive-Network/reactive-lib-omni)) · **Built at:** Reactive Omni Buildathon, Nov 5 – Dec 5, 2026 · **Judges:** [check it in 2 minutes](JUDGES.md)
+**Track:** Set It and Forget It · **Chains:** Ethereum Sepolia (origin and destination) + Reactive Lasna · **Built for:** Reactive's omni model ([reactive-lib-omni](https://github.com/Reactive-Network/reactive-lib-omni)) · **Built at:** Reactive Omni Buildathon, Nov 5 – Dec 5, 2026 · **Judges:** [check it in 2 minutes](JUDGES.md) · **Live page:** [class-now.github.io/heirloom-reactive](https://class-now.github.io/heirloom-reactive/)
 
 Lock ETH for an heir and pick a window, say 180 days. If you go silent for that long, the ETH goes to your heir. There's no keeper, no bot, no server, and the heir doesn't have to do anything. A Reactive contract keeps the clock, and your normal wallet use keeps it alive: any token you send, from any contract on the chain, counts as proof of life.
 
@@ -10,6 +10,7 @@ No wallet, key or `.env` needed.
 
 | Do this | You see |
 |---|---|
+| Open the [live page](https://class-now.github.io/heirloom-reactive/) (any browser) | The contracts' state right now, read from Sepolia and Lasna in your browser: wills tracked, CRON on or off, fee balances, the vault ↔ reactive wiring. Look up any owner's will with a countdown to release, re-check every tx of the recorded loop, and create a will from your own wallet with a 4-minute window to watch the warning and the release arrive |
 | `./tools/check-live.sh` (needs [Foundry](https://getfoundry.sh)'s `cast`, `jq`, `curl`) | **24 PASS, 0 FAIL** (Nov 28, 2026), read live from Sepolia, Lasna and Sourcify: the four contracts, how they point at each other, the vault rejecting a forged callback sender, each step of the recorded loop in order (origin tx → callback through the proxy → heir paid → will marked Released) and each of the six Lasna react txs |
 | `npm install && git clone --depth 1 https://github.com/Reactive-Network/reactive-lib-omni lib/reactive-lib-omni && npm test` | 12 end-to-end tests pass on an in-process EVM, with a stand-in system contract and a relay that play Reactive's part. No Foundry or network needed |
 | [The live run table](#live-run-nov-28-2026-240-second-window) | Every trigger tx, Lasna react tx and Sepolia callback tx of one full loop, linked to Etherscan and Reactscan |
@@ -114,7 +115,7 @@ After the last step the contract holds no wills, so it has unsubscribed from CRO
 | **Execution:** does it run, with reactive txs and the callbacks they trigger? | The [live run table](#live-run-nov-28-2026-240-second-window) (origin tx → Lasna react tx → Sepolia callback tx for warn, revive, warn and release), `./tools/check-live.sh` (24 PASS), and the demo video |
 | **Integration:** does the reactive contract do real work, or is it bolted on? | It holds all the per-owner state and all the time logic, and it adds and drops its own subscriptions, including CRON, at runtime. Remove it and the vault can never release. Following one owner's transfers across *every* contract on the chain is something only Reactive's event subscriptions can do |
 | **Usefulness:** a real problem? | Inheritance in self-custody is a real, unsolved gap. You set it up once and never think about it again, because normal wallet use keeps it alive |
-| **Craft:** code, demo, docs | Three small contracts (about 440 lines), 12 end-to-end tests, a claims table with file:line, a live checker and a scripted demo that records every tx |
+| **Craft:** code, demo, docs | Three small contracts (about 440 lines), 12 end-to-end tests, a claims table with file:line, a live checker, a no-server live page ([docs/](docs/index.html), checked offline by `test/js/page.check.mjs` and against the real RPCs by `test/js/page.live.mjs`) and a scripted demo that records every tx |
 | **Set It and Forget It:** a tool you'd actually keep running | That is the whole point: one `createWill`, then nothing, for years. The heir doesn't need to know anything either, and an idle Heirloom stops its own CRON so it costs nothing |
 
 ## Why this needs Reactive Network
@@ -153,7 +154,7 @@ export OWNER_KEY=0x... HEIR=0x...
 - **lREACT for the reactive contract.** Send SepETH from the deploying key to the Reactive faucet on Sepolia, `0x9b9BB25f1A81078C544C829c5EB7822d747Cf434`.
 - **Funding.** `REACTIVE_FUND` (lREACT, default 1) and `VAULT_FUND` (SepETH, default 0.02) set what each contract keeps for fees. The live run deployed with `REACTIVE_FUND=0`, then sent 0.265 lREACT to the contract (its `receive()` is payable), because Lasna reserves the worst-case gas on top of the value. The vault kept 0.0002 SepETH; Sepolia callbacks cost a few million wei each.
 - **Callback gas.** Callbacks are requested with a 1,000,000 gas limit. On Sepolia in November 2026, `release()` needed about 250k gas (`eth_estimateGas` from the proxy), and with the proxy's own overhead a 400k limit failed with `CallbackFailure`.
-- **Demo settings.** `WINDOW` (default 300 s) and `WILL_VALUE` (default 0.01 ETH) are adjustable; the live run used a 240-second window, 0.001 ETH and Cron100, which ticks about every 110 seconds on Lasna. Each reactive transaction cost about 0.01 lREACT on Lasna.
+- **Demo settings.** `WINDOW` (default 300 s) and `WILL_VALUE` (default 0.01 ETH) are adjustable; the live run used a 240-second window, 0.001 ETH and Cron100, which ticks about every 110 seconds on Lasna. Each reactive transaction cost about 0.01 lREACT on Lasna. The whole recorded loop, CRON ticks included, took 0.129 lREACT from the contract (`tools/run_balance.py`); `tools/fund-react.mjs` converts SepETH through the faucet and tops the contract up.
 - **Real use.** A real deployment would use a window of months and Cron10000, about once every three hours.
 
 ## Trust model & limitations

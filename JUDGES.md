@@ -8,6 +8,7 @@ You don't need a wallet, a key or an `.env` for anything below.
 
 | Open this | You see |
 |---|---|
+| The [live page](https://class-now.github.io/heirloom-reactive/) | The same contracts read live from your browser: what HeirloomReactive is tracking right now, any owner's will with its countdown, every tx of the recorded loop re-checked, and a form to create a will from your own wallet and watch it play out |
 | The [live run table](README.md#live-run-nov-28-2026-240-second-window) in the README | One full live loop on Sepolia and Lasna: `createWill` → warning at 80% of the window → the owner sends a token somewhere else → Reactive revives the will → silence again → second warning → release of 0.001 ETH to the heir → tracking and CRON dropped. Each row links the trigger tx, the Lasna react tx and the Sepolia callback tx |
 | [HeirloomReactive on Reactscan](https://lasna.reactscan.net/address/0x7Aea6C995BA3D371438A6927CA89d596DA2C6BdF) | Its react txs and the callback requests they emitted |
 | [deployments/lasna.json](deployments/lasna.json), [evidence/](evidence/) | The addresses on both chains and the same loop as JSON |
